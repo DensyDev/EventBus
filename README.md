@@ -18,6 +18,29 @@ eventBus.subscribe(new AsyncChatListener());
 
 eventBus.call(new ChatMessageEvent("Chat message"));
 ```
+Registering custom subscription annotation resolver
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+public @interface MySubscribe {
+    int priority() default 0;
+    boolean async() default false;
+    boolean handleCancelled() default true;
+}
+
+eventBus.registerAnnotationResolver(
+    SubscriptionAnnotationResolver.of(
+        MySubscribe.class,
+        annotation -> new SubscriptionAnnotationInfo(
+            annotation.priority(),
+            annotation.async(),
+            annotation.handleCancelled()
+        )
+    )
+);
+
+eventBus.removeAnnotationResolver(MySubscribe.class);
+```
 Subscribing to events using the `@Subscribe` annotation
 ```java
 public class AsyncChatListener {
