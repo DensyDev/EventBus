@@ -7,11 +7,14 @@ import org.densy.eventbus.api.EventListener;
 import org.densy.eventbus.api.exception.EventException;
 import org.densy.eventbus.api.subscription.Subscriber;
 import org.densy.eventbus.api.subscription.annotation.Subscribe;
+import org.densy.eventbus.api.subscription.annotation.SubscriptionAnnotationInfo;
+import org.densy.eventbus.api.subscription.annotation.SubscriptionAnnotationResolver;
 import org.densy.eventbus.core.subscription.LambdaSubscriber;
 import org.densy.eventbus.core.subscription.MethodSubscriber;
 import org.densy.eventbus.core.util.Utils;
 import org.jetbrains.annotations.UnmodifiableView;
 
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,6 +27,7 @@ public class EventBusImpl implements EventBus {
     private final Map<Class<? extends Event>, List<Subscriber<?>>> subscribersByEvent = new ConcurrentHashMap<>();
     private final Map<Object, List<Subscriber<?>>> subscribersByListener = new ConcurrentHashMap<>();
     private final Map<Class<? extends Event>, Set<Class<? extends Event>>> eventParentsCache = new ConcurrentHashMap<>();
+    private final Map<Class<? extends Annotation>, SubscriptionAnnotationResolver<?>> annotationResolvers = new ConcurrentHashMap<>();
     private final ExecutorService asyncExecutor;
 
     private static final Comparator<Subscriber<?>> PRIORITY_COMPARATOR = (s1, s2) -> Integer.compare(s2.getPriority(), s1.getPriority());
@@ -39,6 +43,26 @@ public class EventBusImpl implements EventBus {
 
     public EventBusImpl(ExecutorService asyncExecutor) {
         this.asyncExecutor = asyncExecutor;
+        this.registerAnnotationResolver(SubscriptionAnnotationResolver.of(
+                Subscribe.class,
+                annotation -> new SubscriptionAnnotationInfo(
+                        annotation.priority(),
+                        annotation.async(),
+                        annotation.handleCancelled()
+                )
+        ));
+    }
+
+    @Override
+    public <A extends Annotation> void registerAnnotationResolver(SubscriptionAnnotationResolver<A> resolver) {
+        Objects.requireNonNull(resolver, "resolver");
+        annotationResolvers.put(resolver.getAnnotationType(), resolver);
+    }
+
+    @Override
+    public <A extends Annotation> boolean removeAnnotationResolver(Class<A> annotationType) {
+        Objects.requireNonNull(annotationType, "annotationType");
+        return annotationResolvers.remove(annotationType) != null;
     }
 
     @Override
@@ -64,9 +88,8 @@ public class EventBusImpl implements EventBus {
 
         for (Class<?> type = listener.getClass(); type != null; type = type.getSuperclass()) {
             for (Method method : type.getDeclaredMethods()) {
-                Subscribe annotation = method.getAnnotation(Subscribe.class);
-
-                if (annotation == null) {
+                SubscriptionAnnotationInfo resolvedAnnotation = resolveSubscriptionAnnotation(method);
+                if (resolvedAnnotation == null) {
                     continue;
                 }
 
@@ -88,9 +111,9 @@ public class EventBusImpl implements EventBus {
 
                 Subscriber<Event> subscriber = new MethodSubscriber<>(
                         eventClass,
-                        annotation.priority(),
-                        annotation.handleCancelled(),
-                        annotation.async(),
+                        resolvedAnnotation.priority(),
+                        resolvedAnnotation.handleCancelled(),
+                        resolvedAnnotation.async(),
                         method,
                         listener,
                         asyncExecutor
@@ -221,5 +244,35 @@ public class EventBusImpl implements EventBus {
     @Override
     public ExecutorService getAsyncExecutor() {
         return asyncExecutor;
+    }
+
+    @SuppressWarnings("unchecked")
+    private SubscriptionAnnotationInfo resolveSubscriptionAnnotation(Method method) {
+        Class<? extends Annotation> resolvedType = null;
+        Annotation resolvedAnnotation = null;
+        SubscriptionAnnotationResolver<?> resolvedResolver = null;
+
+        for (Map.Entry<Class<? extends Annotation>, SubscriptionAnnotationResolver<?>> entry : annotationResolvers.entrySet()) {
+            Class<? extends Annotation> annotationType = entry.getKey();
+            Annotation annotation = method.getAnnotation(annotationType);
+            if (annotation == null) {
+                continue;
+            }
+
+            if (resolvedAnnotation != null) {
+                throw new EventException("Method " + method + " has multiple supported subscription annotations: " + resolvedType.getSimpleName() + ", " + annotationType.getSimpleName());
+            }
+
+            resolvedType = annotationType;
+            resolvedAnnotation = annotation;
+            resolvedResolver = entry.getValue();
+        }
+
+        if (resolvedAnnotation == null) {
+            return null;
+        }
+
+        SubscriptionAnnotationResolver<Annotation> typedResolver = (SubscriptionAnnotationResolver<Annotation>) resolvedResolver;
+        return typedResolver.resolve(resolvedAnnotation);
     }
 }

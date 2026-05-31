@@ -2,8 +2,10 @@ package org.densy.eventbus.api;
 
 import org.densy.eventbus.api.subscription.Subscriber;
 import org.densy.eventbus.api.subscription.annotation.Subscribe;
+import org.densy.eventbus.api.subscription.annotation.SubscriptionAnnotationResolver;
 import org.jetbrains.annotations.UnmodifiableView;
 
+import java.lang.annotation.Annotation;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -12,6 +14,25 @@ import java.util.concurrent.ExecutorService;
  * A component used for dispatching events and managing subscriptions.
  */
 public interface EventBus {
+
+    /**
+     * Registers a resolver that maps an annotation to subscription execution settings.
+     * <p>
+     * Registered resolvers are used when scanning listener methods in {@link #subscribe(Object)}.
+     *
+     * @param resolver annotation resolver
+     * @param <A>      annotation type
+     */
+    <A extends Annotation> void registerAnnotationResolver(SubscriptionAnnotationResolver<A> resolver);
+
+    /**
+     * Unregisters an annotation resolver by annotation type.
+     *
+     * @param annotationType annotation class whose resolver should be removed
+     * @param <A>            annotation type
+     * @return true if a resolver was removed, false otherwise
+     */
+    <A extends Annotation> boolean removeAnnotationResolver(Class<A> annotationType);
 
     /**
      * Retrieves all registered subscribers.
